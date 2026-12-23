@@ -1,0 +1,36 @@
+{
+  "name": "mtap-server",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node --import ./src/instrument.js src/index.js",
+    "dev": "node --watch --import ./src/instrument.js src/index.js",
+    "seed": "node src/seed.js",
+    "migrate": "node src/migrations/001-customer-accounts.js",
+    "admin:password": "node src/scripts/set-admin-password.js",
+    "tech:password": "node src/scripts/set-technician-password.js",
+    "db:backup": "node src/scripts/db-backup.js",
+    "db:restore": "node src/scripts/db-restore.js",
+    "images:optimize": "node src/scripts/optimize-images.js",
+    "check:env": "node src/scripts/check-env.js",
+    "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
+    "email:check": "node src/scripts/email-check.mjs",
+    "db:check": "node src/scripts/db-check.mjs"
+  },
+  "dependencies": {
+    "@sentry/node": "^11.27.0",
+    "bcryptjs": "^3.0.2",
+    "compression": "^1.8.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.5",
+    "morgan": "^1.10.0",
+    "multer": "^1.4.5-lts.1",
+    "nodemailer": "^10.6.7",
+    "sharp": "^0.35.6",
+    "socket.io": "^4.8.4"
+  }
+}

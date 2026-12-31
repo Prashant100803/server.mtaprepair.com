@@ -160,7 +160,7 @@ export async function reserveSlot(date, startTime, { now = new Date() } = {}) {
   const updated = await TimeSlot.findOneAndUpdate(
     { date, startTime, isBlocked: false, bookedCount: { $lt: capacity } },
     { $inc: { bookedCount: 1 } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) {
     throw Object.assign(new Error('That time slot was just booked by someone else. Please choose another slot.'), { status: 409, code: 'SLOT_FULL' });

@@ -27,6 +27,10 @@ test('refuses to start with a CHANGE_ME placeholder JWT secret', async () => {
   const r = await runUntilExit({ JWT_SECRET: 'CHANGE_ME_generate_a_long_random_secret_value_here' });
   assert.equal(r.code, 1);
 });
+test('refuses to start when OTP_SECRET is configured but too short', async () => {
+  const r = await runUntilExit({ JWT_SECRET: VALID_SECRET, OTP_SECRET: 'short_otp' });
+  assert.equal(r.code, 1); assert.match(r.out, /OTP_SECRET is too short/);
+});
 test('production refuses plain-http public URL', async () => {
   const r = await runUntilExit({ NODE_ENV: 'production', JWT_SECRET: VALID_SECRET, APP_URL: 'http://www.example.com', CLIENT_URL: '' });
   assert.equal(r.code, 1); assert.match(r.out, /must use https/);
@@ -44,14 +48,44 @@ test('graceful shutdown: finishes cleanly on the shutdown signal', async () => {
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 300));
-    try { if ((await fetch('http://127.0.0.1:5092/api/health/ready')).ok) break; } catch { /* starting */ }
+  // Wait until the process logs it is listening, then verify the VERY FIRST HTTP call to /api/health/ready returns 200 (no cold-boot 503)
+  for (let i = 0; i < 60 && !/running on port/.test(out); i++) {
+    await new Promise((r) => setTimeout(r, 150));
   }
+  const firstReady = await fetch('http://127.0.0.1:5092/api/health/ready');
+  assert.equal(firstReady.status, 200, `Expected cold-boot first /api/health/ready request to be 200, got ${firstReady.status}: ${out}`);
+  const firstJson = await firstReady.json();
+  assert.equal(firstJson.status, 'ok');
+  assert.equal(firstJson.checks.database, 'ok');
   const exit = new Promise((resolve) => child.on('exit', resolve));
   child.send('shutdown');
   const code = await exit;
   assert.equal(code, 0, out.slice(-500));
   assert.match(out, /\[shutdown\] closed cleanly/);
   await assert.rejects(fetch('http://127.0.0.1:5092/api/health'), 'port should be closed after shutdown');
+});
+
+test('CJS require("./src/index.js") compatibility (Hostinger lsnode.js loader) reaches /api/health/ready 200', async () => {
+  const { spawn } = await import('node:child_process');
+  const child = spawn(process.execPath, ['-e', "require('./src/index.js')"], {
+    cwd: serverDir,
+    env: { ...process.env, PORT: '5094', NODE_ENV: 'development', SENTRY_DSN: '' },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  try {
+    for (let i = 0; i < 60 && !/running on port/.test(out); i++) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert.match(out, /running on port/, `require('./src/index.js') failed:\n${out}`);
+    const r = await fetch('http://127.0.0.1:5094/api/health/ready');
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.checks.database, 'ok');
+  } finally {
+    child.kill();
+    await new Promise((resolve) => child.once('exit', resolve));
+  }
 });

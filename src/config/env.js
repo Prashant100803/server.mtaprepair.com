@@ -24,7 +24,19 @@ if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || KNOWN_PUBLI
   process.exit(1);
 }
 
+if (process.env.OTP_SECRET !== undefined && process.env.OTP_SECRET !== '') {
+  if (process.env.OTP_SECRET.length < 32 || KNOWN_PUBLIC_SECRETS.has(process.env.OTP_SECRET) || /^CHANGE_ME/i.test(process.env.OTP_SECRET)) {
+    console.error(
+      'FATAL: OTP_SECRET is too short or a placeholder value.\n' +
+      'Set an independent >=32-character OTP_SECRET (or leave unset only while migrating), e.g. generate one with:\n' +
+      '  node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))"'
+    );
+    process.exit(1);
+  }
+}
+
 export const JWT_SECRET = process.env.JWT_SECRET;
+export const OTP_SECRET = process.env.OTP_SECRET || '';
 
 // ---------------------------------------------------------------- production checks
 // Problems that would make a live site insecure or broken stop the server with a clear message.
@@ -42,8 +54,12 @@ export function checkProductionEnvironment(env = process.env) {
     if (env[k] && !/^https:\/\//i.test(env[k]) && !isLocalUrl(env[k])) errors.push(`${k} must use https:// in production (got ${env[k]}).`);
   }
   if (!apiSharesStorefrontDomain(env)) warnings.push(`API_URL (${env.API_URL}) is not under the storefront's domain (${appUrl}): customers can't stay signed in if the storefront is built with VITE_API_URL pointing there. Use api.<storefront domain>, or let the storefront forward /api itself.`);
-  const placeholders = ['APP_URL', 'CLIENT_URL', 'ADMIN_URL', 'PARTNER_URL', 'API_URL', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM', 'ALERT_EMAIL', 'JWT_SECRET'].filter((k) => /CHANGE_ME/i.test(env[k] || ''));
+  const placeholders = ['APP_URL', 'CLIENT_URL', 'ADMIN_URL', 'PARTNER_URL', 'API_URL', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM', 'ALERT_EMAIL', 'JWT_SECRET', 'OTP_SECRET', 'APP_RELEASE'].filter((k) => /CHANGE_ME/i.test(env[k] || ''));
   if (placeholders.length) errors.push(`Placeholder values still present: ${placeholders.join(', ')}.`);
+  if (env.OTP_SECRET) {
+    if (env.OTP_SECRET.length < 32 || KNOWN_PUBLIC_SECRETS.has(env.OTP_SECRET)) errors.push('OTP_SECRET must be at least 32 characters and not a public example secret.');
+    else if (env.JWT_SECRET && env.OTP_SECRET === env.JWT_SECRET) warnings.push('OTP_SECRET matches JWT_SECRET: set an independent secret for email OTP hashing.');
+  }
   if (env.DEV_EXPOSE_RESET_TOKEN === '1') warnings.push('DEV_EXPOSE_RESET_TOKEN=1 is ignored in production.');
   if (!env.SMTP_HOST || !env.MAIL_FROM) warnings.push('SMTP is not configured: booking emails and password-reset emails will NOT be sent.');
   if (!env.ALERT_EMAIL) warnings.push('ALERT_EMAIL is not set: no email alerts for new errors.');

@@ -66,7 +66,7 @@ export async function recordError({ source = 'server', error, message, stack, me
         $set: { lastSeen: now, resolved: false, stack: stk, status, path: normalizePath(path), url: stripQuery(url), userAgent: String(userAgent).slice(0, 200), release: RELEASE },
         $setOnInsert: { source, message: msg, method, firstSeen: now }
       },
-      { upsert: true, new: false } // returns the previous state (null when brand new)
+      { upsert: true, returnDocument: 'before' } // returns the previous state (null when brand new)
     );
     const isNew = !before;
     const reopened = !!before?.resolved;
@@ -138,6 +138,7 @@ export function monitorRequests() {
     res.on('finish', () => {
       if (res.statusCode < 500 || store.recorded) return;
       if (req.originalUrl.startsWith('/api/health')) return; // readiness 503 = expected signal, not a bug
+      if (res.locals?.skipErrorMonitoring && !res.locals?.error) return; // intentional feature-disabled response, not a failure
       store.recorded = true;
       const err = res.locals.error || store.error;
       recordError({

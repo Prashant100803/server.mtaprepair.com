@@ -31,6 +31,7 @@ export function rateLimit({ name, windowMs, max, key = (req) => req.ip }) {
       res.setHeader('Retry-After', String(retryAfter));
       return res.status(429).json({
         code: 'RATE_LIMITED',
+        retryAfterSeconds: retryAfter,
         message: `Too many attempts. Please wait ${retryAfter > 60 ? `${Math.ceil(retryAfter / 60)} minutes` : `${retryAfter} seconds`} and try again.`
       });
     }

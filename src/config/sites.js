@@ -23,7 +23,11 @@ export function publicSites(env = process.env) {
   return { storefront: admin || partner ? storefrontUrl(env) : '', admin, partner };
 }
 
-/** Which site a request is for, by its Host header: 'storefront' | 'admin' | 'partner' | 'api' */
+/**
+ * Which site a request is for, by its Host header: 'storefront' | 'admin' | 'partner' | 'api'.
+ * In combined hosting an unmatched host resolves to 'storefront'; in API-only deployments without
+ * local dist/index.html files, app fallback logic returns clean JSON 404 instead of rendering HTML.
+ */
 export function siteOfRequest(req, env = process.env) {
   const host = String(req.get('host') || '').toLowerCase();
   if (host && host === hostOf(adminUrl(env))) return 'admin';

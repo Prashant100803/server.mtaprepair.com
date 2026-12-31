@@ -38,7 +38,21 @@ export const escapeHtml = (value) =>
 //   details: [[label, value], ...] shown as a neat table (booking, device, receipt...)
 //   tone:    'alert' adds a red security strip (login alerts, password changes)
 const FONT = "font-family:'Plus Jakarta Sans',Arial,Helvetica,sans-serif";
-export function renderEmail({ heading, bodyHtml, ctaText, ctaUrl, showLink = false, details = null, preheader = '', tone = 'normal', afterHtml = '' }) {
+export function renderEmail({ heading, bodyHtml, otpCode = '', otpExpiresMinutes = 10, otpWarning = '', ctaText, ctaUrl, showLink = false, details = null, preheader = '', tone = 'normal', afterHtml = '' }) {
+  const otpBlock = otpCode
+    ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0 18px;border:2px solid #000;border-radius:16px;background:#FFF9D2">
+        <tr><td align="center" style="padding:20px 16px;${FONT}">
+          <div style="font-size:11px;font-weight:800;letter-spacing:1.6px;text-transform:uppercase;color:#433E40;margin-bottom:8px">Verification Code</div>
+          <div style="font-size:32px;font-weight:900;letter-spacing:8px;color:#000;font-family:'Courier New',Courier,monospace;line-height:1.2">${escapeHtml(otpCode)}</div>
+          <div style="font-size:12px;font-weight:700;color:#433E40;margin-top:8px">Valid for ${escapeHtml(otpExpiresMinutes)} minutes</div>
+        </td></tr>
+      </table>`
+      + (otpWarning
+        ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;border:1px solid #FECACA;border-radius:12px;background:#FEF2F2">
+            <tr><td style="padding:12px 14px;font-size:13px;line-height:1.5;color:#7F1D1D;${FONT}">${escapeHtml(otpWarning)}</td></tr>
+          </table>`
+        : '')
+    : '';
   const cta = ctaUrl
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px 0 8px"><tr><td style="border-radius:12px;background:#F9C935"><a href="${escapeHtml(ctaUrl)}" style="display:inline-block;padding:13px 24px;color:#000;text-decoration:none;font-weight:800;font-size:15px;${FONT}">${escapeHtml(ctaText || 'Open')}</a></td></tr></table>`
       + (showLink ? `<p style="font-size:12px;line-height:1.5;color:#635E60;margin:10px 0 0;word-break:break-all;${FONT}">If the button doesn't work, copy this link into your browser:<br><a href="${escapeHtml(ctaUrl)}" style="color:#000">${escapeHtml(ctaUrl)}</a></p>` : '')
@@ -66,6 +80,7 @@ export function renderEmail({ heading, bodyHtml, ctaText, ctaUrl, showLink = fal
     <tr><td style="background:#fff;border-radius:0 0 18px 18px;padding:28px 24px;border:1px solid #E7E6E6;border-top:0">
       <h1 style="font-size:21px;line-height:1.3;margin:0 0 14px;color:#000;${FONT}">${escapeHtml(heading)}</h1>
       <div style="font-size:15px;line-height:1.65;color:#272324;${FONT}">${bodyHtml}</div>
+      ${otpBlock}
       ${table}
       ${cta}
       ${afterHtml ? `<div style="font-size:13px;line-height:1.6;color:#433E40;margin-top:18px;${FONT}">${afterHtml}</div>` : ''}

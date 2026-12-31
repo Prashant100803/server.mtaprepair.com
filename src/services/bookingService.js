@@ -223,7 +223,7 @@ export async function cancelBooking(booking, { by, actorName, reason, enforceCut
       $set: { status: 'Cancelled', cancellation: { reason: cleanReason, by, at: new Date() } },
       $push: { statusHistory: historyEntry('Cancelled', 'Booking Cancelled', `Cancelled by ${by.toLowerCase()}: ${cleanReason}`, actorName, by) }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) throw httpError(409, 'This booking was updated by someone else. Please refresh and try again.');
 
@@ -274,7 +274,7 @@ export async function rescheduleBooking(booking, { by, actorName, date, startTim
           actorName, by)
       }
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) {
     await releaseSlot(newSlot.date, newSlot.startTime);
@@ -315,7 +315,7 @@ export async function applyAdminAction(booking, { action, reason, date, startTim
   const updated = await Booking.findOneAndUpdate(
     { _id: booking._id, status: { $in: statusesIn(def.from) } },
     { $set: set, $push: { statusHistory: historyEntry(def.status, titles[0], titles[1], adminName, 'Admin') } },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!updated) throw httpError(409, 'This booking was updated by someone else. Please refresh and try again.');
 

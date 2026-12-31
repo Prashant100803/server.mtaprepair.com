@@ -116,7 +116,7 @@ router.patch('/customers/:id', async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Customer not found.' });
     if (typeof req.body?.isActive !== 'boolean') return res.status(400).json({ message: 'isActive (true/false) is required.' });
-    const customer = await Customer.findByIdAndUpdate(req.params.id, { $set: { isActive: req.body.isActive } }, { new: true });
+    const customer = await Customer.findByIdAndUpdate(req.params.id, { $set: { isActive: req.body.isActive } }, { returnDocument: 'after' });
     if (!customer) return res.status(404).json({ message: 'Customer not found.' });
     if (!customer.isActive) await Session.deleteMany({ customerId: customer._id }); // force sign-out
     res.json({ message: customer.isActive ? 'Customer re-activated.' : 'Customer deactivated and signed out.', customer: customer.toPublic() });
@@ -197,7 +197,7 @@ router.put('/availability', async (req, res) => {
     if (mins(close) - mins(open) < len) errors.push('Business hours must fit at least one slot.');
     if (errors.length) return res.status(400).json({ message: errors[0], errors });
 
-    await Settings.findOneAndUpdate({}, { $set: update }, { upsert: true, new: true });
+    await Settings.findOneAndUpdate({}, { $set: update }, { upsert: true, returnDocument: 'after' });
     const config = await getAvailabilityConfig();
     res.json({ message: 'Availability updated.', config, slotGrid: generateSlotGrid(config) });
   } catch (err) {
@@ -241,7 +241,7 @@ router.put('/availability/slots', async (req, res) => {
     const doc = await TimeSlot.findOneAndUpdate(
       { date, startTime },
       { $set: set, $setOnInsert: { endTime: gridSlot.endTime, bookedCount: 0, ...(set.capacity === undefined ? { capacity: config.capacityPerSlot } : {}) } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     res.json({
       message: 'Slot updated.',
@@ -307,7 +307,7 @@ router.post('/monitoring/errors/resolve-all', async (req, res) => {
 router.post('/monitoring/errors/:id/resolve', async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Issue not found.' });
   const resolved = req.body?.resolved !== false;
-  const doc = await ErrorEvent.findByIdAndUpdate(req.params.id, { $set: { resolved, resolvedAt: resolved ? new Date() : null } }, { new: true });
+  const doc = await ErrorEvent.findByIdAndUpdate(req.params.id, { $set: { resolved, resolvedAt: resolved ? new Date() : null } }, { returnDocument: 'after' });
   if (!doc) return res.status(404).json({ message: 'Issue not found.' });
   res.json({ message: resolved ? 'Marked as resolved. You will be alerted if it happens again.' : 'Re-opened.' });
 });

@@ -59,6 +59,9 @@ export function htmlShell(distDir, site = 'storefront') {
       if (cspName) res.setHeader(cspName, cspHeader(req, nonce, site));
       res.type('html').send(html);
     } catch (err) {
+      if (err?.code === 'ENOENT') {
+        return res.status(404).json({ message: 'This is the MTap API. Requests start with /api.' });
+      }
       next(err);
     }
   };

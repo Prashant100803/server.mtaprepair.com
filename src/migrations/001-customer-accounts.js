@@ -30,6 +30,15 @@ async function run() {
     console.log(`  ✓ ${model.collection.collectionName}: ${names.join(', ')}`);
   }
 
+  // Safely mark any legacy link-based email verification tokens as retired without deleting records
+  const retired = await EmailVerificationToken.collection.updateMany(
+    { codeDigest: { $exists: false }, usedAt: null },
+    { $set: { usedAt: new Date(), invalidatedReason: 'legacy_link_retired' } }
+  );
+  if (retired.modifiedCount) {
+    console.log(`  ✓ emailverificationtokens: safely invalidated ${retired.modifiedCount} legacy link challenge(s)`);
+  }
+
   // Add availability defaults only where missing
   // Read the raw stored document: Mongoose would otherwise fill in schema defaults on load
   const settings = await Settings.collection.findOne();

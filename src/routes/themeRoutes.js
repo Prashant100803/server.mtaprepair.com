@@ -22,7 +22,7 @@ async function loadDoc() {
   let doc = await ThemeConfig.findOne({ key: 'site' });
   if (!doc) {
     const d = defaultThemeConfig();
-    doc = await ThemeConfig.findOneAndUpdate({ key: 'site' }, { $setOnInsert: { key: 'site', draft: d, published: d, version: 0 } }, { upsert: true, new: true });
+    doc = await ThemeConfig.findOneAndUpdate({ key: 'site' }, { $setOnInsert: { key: 'site', draft: d, published: d, version: 0 } }, { upsert: true, returnDocument: 'after' });
   }
   return doc;
 }

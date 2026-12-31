@@ -24,7 +24,7 @@ const bookingDetails = (b, more = []) => [
   ...more
 ];
 // Shown under security emails: what to do if it wasn't the customer
-const recoveryHtml = () => `<strong>Wasn't you?</strong> Reset your password straight away - this signs you out everywhere: <a href="${escapeHtml(`${appUrl()}/?auth=forgot`)}" style="color:#000;font-weight:700">secure account recovery</a>. Never share your password or verification links with anyone; Mtap staff will never ask for them.`;
+const recoveryHtml = () => `<strong>Wasn't you?</strong> Reset your password straight away - this signs you out everywhere: <a href="${escapeHtml(`${appUrl()}/?auth=forgot`)}" style="color:#000;font-weight:700">secure account recovery</a>. Never share your password or verification codes with anyone; Mtap staff will never ask for them.`;
 
 // Build title/message/email for each notification type
 function compose(type, { customer, booking, extra = {} }) {
@@ -137,14 +137,23 @@ function compose(type, { customer, booking, extra = {} }) {
         details: [['Booking ID', ref], ['Service', booking?.service?.name || 'Repair'], ['Device', booking ? device(booking) : ''], ['Amount paid', rupees(extra.amount)], ['Payment method', extra.method], ['Transaction ID', extra.transactionId], ['Paid on', extra.paidAt ? formatIST(new Date(extra.paidAt)) : '']],
         cta: ['View booking', dashboardUrl]
       };
-    case 'email_verification':
+    case 'email_verification': {
+      const expiresMinutes = extra.expiresMinutes || 10;
+      const supportEmail = extra.supportEmail || 'support@mtaprepair.com';
+      const supportPhone = extra.supportPhone || '';
+      const supportLine = supportPhone ? `${supportEmail} or ${supportPhone}` : supportEmail;
       return {
-        title: 'Verify your email address',
-        message: 'We sent a verification link to your email address. It expires in 24 hours.',
-        subject: 'Verify your email for Mtap',
-        cta: ['Verify email', extra.verifyUrl],
-        emailBody: 'Please confirm this email address so you can book repairs with Mtap. The link expires in 24 hours and can be used once. If you did not create an Mtap account, you can ignore this email.'
+        title: 'Your Mtap verification code',
+        message: `We sent a 6-digit verification code to your email address. It expires in ${expiresMinutes} minutes.`,
+        subject: 'Your Mtap email verification code',
+        otpCode: extra.otp,
+        otpExpiresMinutes: expiresMinutes,
+        otpWarning: 'Security warning: Never share this verification code with anyone. Mtap support staff and repair technicians will never ask you for this code. If you did not request this code, ignore this email.',
+        emailBody: `Enter the 6-digit verification code below on the Mtap website to verify your email address (${customer.email}) and continue your booking. This code expires in ${expiresMinutes} minutes and can only be used once.`,
+        after: `<strong>Need help?</strong> Contact Mtap Support at ${escapeHtml(supportLine)}.`,
+        supportLine
       };
+    }
     case 'password_reset':
       return {
         title: 'Password reset requested',
@@ -213,15 +222,22 @@ export async function notify(type, { customerId, booking = null, extra = {}, inA
       heading: c.title,
       preheader: c.message,
       bodyHtml: `<p style="margin:0 0 12px">Hi ${escapeHtml(customer.name)},</p><p style="margin:0">${escapeHtml(c.emailBody || c.message)}</p>`,
+      otpCode: c.otpCode || '',
+      otpExpiresMinutes: c.otpExpiresMinutes || 10,
+      otpWarning: c.otpWarning || '',
       details: c.details,
       ctaText,
       ctaUrl,
       afterHtml: c.after || '',
       tone: c.tone || 'normal',
-      showLink: type === 'email_verification' || type === 'password_reset'
+      showLink: type === 'password_reset'
     });
     const rows = (c.details || []).filter((d) => d && d[1]).map(([k, v]) => `${k}: ${v}`).join('\n');
-    const text = `Hi ${customer.name},\n\n${c.emailBody || c.message}${rows ? `\n\n${rows}` : ''}${ctaUrl ? `\n\n${ctaText}: ${ctaUrl}` : ''}${c.after ? `\n\nWasn't you? Reset your password: ${appUrl()}/?auth=forgot` : ''}\n\n- Mtap`;
+    const otpText = c.otpCode ? `\n\nVerification Code: ${c.otpCode}\nExpires in ${c.otpExpiresMinutes || 10} minutes.` : '';
+    const otpWarnText = c.otpWarning ? `\n\n${c.otpWarning}` : '';
+    const supportText = c.supportLine ? `\n\nNeed help? Contact Mtap Support at ${c.supportLine}.` : '';
+    const recoveryText = c.after && !c.supportLine ? `\n\nWasn't you? Reset your password: ${appUrl()}/?auth=forgot` : '';
+    const text = `Hi ${customer.name},\n\n${c.emailBody || c.message}${otpText}${otpWarnText}${rows ? `\n\n${rows}` : ''}${ctaUrl ? `\n\n${ctaText}: ${ctaUrl}` : ''}${supportText}${recoveryText}\n\n- Mtap`;
     const result = await deliver(log, { to: customer.email, subject: c.subject, html, text, type });
 
     if (doc) {

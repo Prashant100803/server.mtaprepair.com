@@ -15,7 +15,7 @@ import { passwordProblem } from './customerAuthRoutes.js';
 import { notify } from '../services/notificationService.js';
 import { STATUS_GROUPS, DISPLAY_STATUSES, groupOf, statusFilter } from '../services/bookingStatus.js';
 import { getAvailabilityConfig, nowLocal } from '../services/availabilityService.js';
-import { requireVerifiedEmail, sendVerificationEmail } from '../services/emailVerification.js';
+import { requireVerifiedEmail, sendVerificationOtp, invalidateVerificationChallenges } from '../services/emailVerification.js';
 import {
   createCustomerBooking, customerBookingView, cancelBooking, rescheduleBooking
 } from '../services/bookingService.js';
@@ -73,10 +73,10 @@ router.put('/profile', rateLimit({ name: 'profile', max: 20, windowMs: 15 * 6000
     await customer.save();
     // A changed email address must be verified again before the next booking
     let emailStatus = '';
-    if (updates.email) { emailStatus = (await sendVerificationEmail(customer)).emailStatus; customer.verificationEmailStatus = emailStatus; }
+    if (updates.email) { emailStatus = (await sendVerificationOtp(customer)).emailStatus; customer.verificationEmailStatus = emailStatus; }
     const msg = !updates.email ? 'Profile updated successfully.'
-      : emailStatus === 'sent' ? 'Profile updated. Please verify your new email address - we sent you a link.'
-        : 'Profile updated, but we could not send the verification email. Use "Resend link" to try again.';
+      : emailStatus === 'sent' ? 'Profile updated. Please verify your new email address - we sent you a 6-digit verification code.'
+        : 'Profile updated, but we could not send the verification code. Use "Resend OTP" to try again.';
     res.json({ customer: customer.toPublic(), message: msg });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ message: 'That email is already used by another account.' });
@@ -101,8 +101,11 @@ router.put('/password', rateLimit({ name: 'pwchange', max: 10, windowMs: 15 * 60
     customer.passwordHash = await bcrypt.hash(newPassword, 12);
     customer.passwordChangedAt = new Date();
     await customer.save();
-    // Sign out every other device; keep this session
-    await Session.deleteMany({ customerId: customer._id, _id: { $ne: req.customerSession._id } });
+    // Sign out every other device and invalidate any open verification OTPs; keep this session
+    await Promise.all([
+      Session.deleteMany({ customerId: customer._id, _id: { $ne: req.customerSession._id } }),
+      invalidateVerificationChallenges(customer._id, 'password_changed')
+    ]);
     notify('password_changed', { customerId: customer._id });
     res.json({ message: 'Password changed. Other devices have been signed out.' });
   } catch (err) {
@@ -158,7 +161,7 @@ router.put('/addresses/:id', async (req, res) => {
     const address = await Address.findOneAndUpdate(
       { _id: req.params.id, customerId: req.customer._id },
       { $set: { ...a, ...(req.body.isDefault === true ? { isDefault: true } : {}) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!address) return res.status(404).json({ message: 'Address not found.' });
     res.json({ address });

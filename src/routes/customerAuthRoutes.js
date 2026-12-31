@@ -11,7 +11,12 @@ import { rateLimit } from '../middleware/rateLimit.js';
 import { isValidEmail, isValidCustomerName, isValidIndianMobile } from '../middleware/validation.js';
 import { notify } from '../services/notificationService.js';
 import { isEmailConfigured } from '../services/emailService.js';
-import { sendVerificationEmail, consumeVerificationToken } from '../services/emailVerification.js';
+import {
+  sendVerificationOtp,
+  verifyEmailOtp,
+  getVerificationStatus,
+  invalidateVerificationChallenges
+} from '../services/emailVerification.js';
 import { describeDevice, deviceHash, formatIST } from '../services/deviceInfo.js';
 
 const router = express.Router();
@@ -79,11 +84,12 @@ router.post('/register', requireJson, ipLimiter('register', 10, 60), async (req,
 
     const session = await createSession(req, res, customer._id, !!rememberMe);
     notify('registration', { customerId: customer._id }); // fire-and-forget; outcome is recorded
-    const { token: verifyToken, emailStatus } = await sendVerificationEmail(customer);
-    customer.verificationEmailStatus = emailStatus; // the screen shows whether the email really went out
-    const payload = sessionPayload(customer, session);
-    // Automated test hook - only honoured outside production when explicitly enabled
-    if (process.env.NODE_ENV !== 'production' && process.env.DEV_EXPOSE_RESET_TOKEN === '1') payload.devVerifyToken = verifyToken;
+    const otpResult = await sendVerificationOtp(customer);
+    customer.verificationEmailStatus = otpResult.emailStatus; // the screen shows whether the email really went out
+    const payload = {
+      ...sessionPayload(customer, session),
+      verification: await getVerificationStatus(customer)
+    };
     res.status(201).json(payload);
   } catch (err) {
     console.error('Register error:', err);
@@ -123,7 +129,8 @@ router.post('/login', requireJson, ipLimiter('login', 20, 15), async (req, res) 
     await Customer.updateOne({ _id: customer._id }, { $set: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() } });
     const session = await createSession(req, res, customer._id, !!rememberMe);
     loginAlert(req, customer._id, session); // fire-and-forget: never delays or breaks the sign-in
-    res.json(sessionPayload(customer, session));
+    const verification = await getVerificationStatus(customer);
+    res.json({ ...sessionPayload(customer, session), verification });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ message: 'Could not sign you in. Please try again.' });
@@ -151,21 +158,28 @@ async function loginAlert(req, customerId, session) {
 
 // ---------------------------------------------------------------- SESSION
 // Page-load check used by the website: always 200 so logged-out visitors don't get a console error.
-router.get('/session', (req, res) => {
+router.get('/session', async (req, res) => {
   if (!req.customer) {
     return res.json({ authenticated: false, code: req.customerSessionExpired ? 'SESSION_EXPIRED' : 'AUTH_REQUIRED' });
   }
-  res.json({ authenticated: true, ...sessionPayload(req.customer, req.customerSession) });
+  res.json({
+    authenticated: true,
+    ...sessionPayload(req.customer, req.customerSession),
+    verification: await getVerificationStatus(req.customer)
+  });
 });
 
-router.get('/me', (req, res) => {
+router.get('/me', async (req, res) => {
   if (!req.customer) {
     return res.status(401).json({
       code: req.customerSessionExpired ? 'SESSION_EXPIRED' : 'AUTH_REQUIRED',
       message: 'Not signed in'
     });
   }
-  res.json(sessionPayload(req.customer, req.customerSession));
+  res.json({
+    ...sessionPayload(req.customer, req.customerSession),
+    verification: await getVerificationStatus(req.customer)
+  });
 });
 
 router.post('/logout', requireCustomer, requireCsrf, async (req, res) => {
@@ -180,41 +194,74 @@ router.post('/logout-all', requireCustomer, requireCsrf, async (req, res) => {
   res.json({ message: `Signed out of ${deletedCount} session${deletedCount === 1 ? '' : 's'}` });
 });
 
-// ---------------------------------------------------------------- EMAIL VERIFICATION
-router.post('/verify-email', requireJson, ipLimiter('verify-email', 20, 15), async (req, res) => {
+// ---------------------------------------------------------------- EMAIL VERIFICATION (6-digit OTP)
+// Strictly requires an authenticated session + CSRF token so OTP verification can never activate
+// an attacker-chosen password on an unauthenticated account or enumerate email addresses.
+const verifyAccountLimit = rateLimit({ name: 'verify-email-account', max: 20, windowMs: 15 * 60000, key: (r) => r.customer.id });
+router.post('/verify-email', requireJson, requireCustomer, requireCsrf, ipLimiter('verify-email', 40, 15), verifyAccountLimit, async (req, res) => {
   try {
-    const customer = await consumeVerificationToken(req.body?.token);
-    if (!customer) {
-      return res.status(400).json({ code: 'INVALID_TOKEN', message: 'This verification link is invalid, has expired or was already used. Please request a new one.' });
+    const result = await verifyEmailOtp(req.customer, req.body?.otp);
+    if (!result.ok) {
+      return res.status(result.status || 400).json({
+        code: result.code,
+        attemptsRemaining: result.attemptsRemaining,
+        message: result.message
+      });
     }
-    notify('welcome', { customerId: customer._id, dedupeKey: `welcome:${customer._id}` }); // once per account
-    res.json({ message: 'Your email address is verified. You can now book repairs.', verified: true });
+    notify('welcome', { customerId: result.customer._id, dedupeKey: `welcome:${result.customer._id}` }); // once per account
+    res.json({
+      message: 'Your email address is verified. You can now book repairs.',
+      verified: true,
+      customer: result.customer.toPublic(),
+      verification: await getVerificationStatus(result.customer)
+    });
   } catch (err) {
-    console.error('Verify email error:', err);
+    console.error('Verify email OTP error:', err);
     res.status(500).json({ message: 'Could not verify your email. Please try again.' });
   }
 });
 
-// Signed-in customers can ask for a new link (limited, so it can't be used to spam an inbox)
-const resendLimit = rateLimit({ name: 'resend-verification', max: 3, windowMs: 15 * 60000, key: (r) => r.customer.id });
-router.post('/resend-verification', requireCustomer, requireCsrf, resendLimit, async (req, res) => {
+// Signed-in customers can request / resend a fresh 6-digit OTP (account + IP rate limited, 60s minimum interval)
+const resendAccountLimit = rateLimit({ name: 'resend-verification', max: 5, windowMs: 15 * 60000, key: (r) => r.customer.id });
+const resendIpLimit = ipLimiter('resend-verification-ip', 25, 15);
+async function handleSendVerificationOtp(req, res) {
   try {
-    if (req.customer.emailVerified) return res.json({ message: 'Your email address is already verified.', alreadyVerified: true });
-    const { token, emailStatus } = await sendVerificationEmail(req.customer);
+    if (req.customer.emailVerified) {
+      return res.json({
+        message: 'Your email address is already verified.',
+        alreadyVerified: true,
+        verification: await getVerificationStatus(req.customer)
+      });
+    }
+    const result = await sendVerificationOtp(req.customer, { enforceCooldown: true, enforceHourlyCap: true });
+    if (result.rateLimited) {
+      res.setHeader('Retry-After', String(result.retryAfterSeconds));
+      return res.status(429).json({
+        code: result.code,
+        retryAfterSeconds: result.retryAfterSeconds,
+        message: result.message
+      });
+    }
     // Only claim the email was sent when the mail server accepted it
-    const message = emailStatus === 'sent'
-      ? `We sent a new verification link to ${req.customer.email}. It expires in 24 hours.`
-      : emailStatus === 'not_configured'
+    const message = result.emailStatus === 'sent'
+      ? `We sent a new 6-digit verification code to ${req.customer.email}. It expires in ${result.expiresInMinutes} minutes.`
+      : result.emailStatus === 'not_configured'
         ? 'Email sending is not set up on this server, so no email was sent. Please contact us.'
-        : `We couldn't send the email to ${req.customer.email} right now. Please try again in a few minutes.`;
-    const response = { message, emailStatus };
-    if (process.env.NODE_ENV !== 'production' && process.env.DEV_EXPOSE_RESET_TOKEN === '1') response.devVerifyToken = token;
-    res.json(response);
+        : `We couldn't send the verification code to ${req.customer.email} right now. Please try again in a minute.`;
+    res.json({
+      message,
+      emailStatus: result.emailStatus,
+      resendAfterSeconds: result.resendAfterSeconds,
+      expiresInMinutes: result.expiresInMinutes,
+      verification: await getVerificationStatus(req.customer)
+    });
   } catch (err) {
-    console.error('Resend verification error:', err);
-    res.status(500).json({ message: 'Could not send the verification email. Please try again.' });
+    console.error('Resend verification OTP error:', err);
+    res.status(500).json({ message: 'Could not send the verification code. Please try again.' });
   }
-});
+}
+router.post('/resend-verification', requireCustomer, requireCsrf, resendIpLimit, resendAccountLimit, handleSendVerificationOtp);
+router.post('/request-otp', requireCustomer, requireCsrf, resendIpLimit, resendAccountLimit, handleSendVerificationOtp);
 
 // ---------------------------------------------------------------- FORGOT / RESET PASSWORD
 const GENERIC_FORGOT = 'If an account exists for that email, we have sent a password reset link. It expires in 30 minutes.';
@@ -275,7 +322,7 @@ router.post('/reset-password', requireJson, ipLimiter('reset', 10, 15), async (r
     const rec = await PasswordResetToken.findOneAndUpdate(
       { tokenHash: hashToken(token), usedAt: null, expiresAt: { $gt: new Date() } },
       { $set: { usedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!rec) return res.status(400).json({ message: 'This reset link is invalid, has expired, or was already used. Please request a new one.' });
 
@@ -288,10 +335,11 @@ router.post('/reset-password', requireJson, ipLimiter('reset', 10, 15), async (r
     customer.lockedUntil = null;
     await customer.save();
 
-    // Invalidate every existing session and any other outstanding reset links
+    // Invalidate every existing session, outstanding reset links, and active verification OTPs
     await Promise.all([
       Session.deleteMany({ customerId: customer._id }),
-      PasswordResetToken.updateMany({ customerId: customer._id, usedAt: null }, { $set: { usedAt: new Date() } })
+      PasswordResetToken.updateMany({ customerId: customer._id, usedAt: null }, { $set: { usedAt: new Date() } }),
+      invalidateVerificationChallenges(customer._id, 'password_reset')
     ]);
     clearSessionCookie(res);
     notify('password_changed', { customerId: customer._id });

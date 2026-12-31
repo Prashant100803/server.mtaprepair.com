@@ -11,6 +11,10 @@ export const publicFeatures = () => ({ liveTracking: isLiveTrackingEnabled() });
 
 export const LIVE_TRACKING_OFF = { code: 'LIVE_TRACKING_DISABLED', message: 'Live tracking is coming soon.' };
 
-// Express guard for GPS/map-only endpoints
-export const requireLiveTracking = (req, res, next) =>
-  isLiveTrackingEnabled() ? next() : res.status(503).json(LIVE_TRACKING_OFF);
+// Express guard for GPS/map-only endpoints.
+// Flags the response as intentional so error monitoring and generic 5xx rewriting leave it untouched.
+export const requireLiveTracking = (req, res, next) => {
+  if (isLiveTrackingEnabled()) return next();
+  if (res.locals) res.locals.skipErrorMonitoring = true;
+  return res.status(503).json(LIVE_TRACKING_OFF);
+};
